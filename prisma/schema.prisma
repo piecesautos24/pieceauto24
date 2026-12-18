@@ -1,0 +1,608 @@
+// PieceAuto24 — database schema
+// Supplier purchase data (SupplierOffer, StockRecord, OrderItem.unitCost …) is internal and is never
+// selected by storefront queries. Customer-facing prices live on Product (computed by the pricing engine).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ───────────────────────────── Users & auth ─────────────────────────────
+
+enum Role {
+  CUSTOMER
+  ADMIN
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  phone        String?
+  role         Role      @default(CUSTOMER)
+  locale       String    @default("fr")
+  isActive     Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  sessions     Session[]
+  addresses    Address[]
+  orders       Order[]
+  carts        Cart[]
+}
+
+model Session {
+  id        String   @id // SHA-256 hash of the cookie token
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userAgent String?
+
+  @@index([userId])
+}
+
+model Address {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  label      String?
+  fullName   String
+  phone      String
+  line1      String
+  line2      String?
+  city       String
+  governorate String
+  postalCode String?
+  isDefault  Boolean  @default(false)
+  createdAt  DateTime @default(now())
+}
+
+// ───────────────────────────── Vehicles ─────────────────────────────
+
+model VehicleBrand {
+  id        String         @id @default(cuid())
+  name      String         @unique
+  slug      String         @unique
+  isPopular Boolean        @default(false)
+  sortOrder Int            @default(0)
+  models    VehicleModel[]
+}
+
+model VehicleModel {
+  id       String       @id @default(cuid())
+  brandId  String
+  brand    VehicleBrand @relation(fields: [brandId], references: [id], onDelete: Cascade)
+  series   String? // e.g. "Série 3" for BMW
+  name     String // e.g. "Série 3 (E90)"
+  slug     String
+  yearFrom Int
+  yearTo   Int? // null = still produced
+  engines  Engine[]
+
+  @@unique([brandId, slug])
+}
+
+enum FuelType {
+  PETROL
+  DIESEL
+  HYBRID
+  ELECTRIC
+  LPG
+}
+
+// An engine/motorisation of a model = the concrete vehicle type used for compatibility.
+model Engine {
+  id             String                 @id @default(cuid())
+  modelId        String
+  model          VehicleModel           @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  name           String // e.g. "320d 2.0 16V"
+  engineCode     String?
+  fuel           FuelType
+  displacementCc Int?
+  powerHp        Int?
+  yearFrom       Int
+  yearTo         Int?
+  compatibilities ProductCompatibility[]
+}
+
+// ───────────────────────────── Catalogue ─────────────────────────────
+
+model Category {
+  id        String     @id @default(cuid())
+  slug      String     @unique
+  parentId  String?
+  parent    Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Category[] @relation("CategoryTree")
+  nameFr    String
+  nameAr    String
+  nameEn    String
+  icon      String? // lucide icon key
+  sortOrder Int        @default(0)
+  isActive  Boolean    @default(true)
+  products  Product[]
+  pricingRules PricingRule[]
+}
+
+// Part manufacturer (Bosch, Valeo, …) — not a vehicle brand.
+model PartBrand {
+  id        String        @id @default(cuid())
+  name      String        @unique
+  slug      String        @unique
+  isActive  Boolean       @default(true)
+  products  Product[]
+  pricingRules PricingRule[]
+}
+
+enum ProductStatus {
+  ACTIVE
+  HIDDEN
+  PENDING_REVIEW // created by a supplier import, not matched to an existing product yet
+}
+
+enum ProductCondition {
+  NEW
+  USED
+  REFURBISHED
+}
+
+enum Availability {
+  IN_STOCK
+  LIMITED
+  ON_ORDER
+  OUT_OF_STOCK
+}
+
+model Product {
+  id            String           @id @default(cuid())
+  slug          String           @unique
+  nameFr        String
+  nameAr        String?
+  nameEn        String?
+  descriptionFr String?
+  descriptionAr String?
+  descriptionEn String?
+  partBrandId   String?
+  partBrand     PartBrand?       @relation(fields: [partBrandId], references: [id])
+  categoryId    String?
+  category      Category?        @relation(fields: [categoryId], references: [id])
+  condition     ProductCondition @default(NEW)
+  specs         Json? // [{ key: "Diamètre", value: "280 mm" }]
+  status        ProductStatus    @default(ACTIVE)
+  isDemo        Boolean          @default(false)
+  isFeatured    Boolean          @default(false)
+
+  // ── Customer-facing price (computed by the pricing engine) ──
+  sellingPrice   Decimal?        @db.Decimal(12, 3)
+  priceOverride  Decimal?        @db.Decimal(12, 3) // manual price, wins over everything
+  promoPrice     Decimal?        @db.Decimal(12, 3)
+  promoStartsAt  DateTime?
+  promoEndsAt    DateTime?
+  availability   Availability    @default(OUT_OF_STOCK)
+  deliveryDaysMin Int?
+  deliveryDaysMax Int?
+  // Internal: offer used as the pricing reference (recommended supplier)
+  referenceOfferId String?
+  pricedAt       DateTime?
+
+  salesCount    Int              @default(0)
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  images         ProductImage[]
+  references     ProductReference[]
+  compatibilities ProductCompatibility[]
+  offers         SupplierOffer[]
+  orderItems     OrderItem[]
+  cartItems      CartItem[]
+  pricingRules   PricingRule[]
+
+  @@index([status, categoryId])
+  @@index([partBrandId])
+}
+
+model ProductImage {
+  id        String  @id @default(cuid())
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  url       String
+  alt       String?
+  sortOrder Int     @default(0)
+}
+
+enum ReferenceType {
+  OEM // vehicle manufacturer number
+  MANUFACTURER // part maker number (MPN)
+  EAN
+  INTERNAL // PieceAuto24 product code
+}
+
+model ProductReference {
+  id         String        @id @default(cuid())
+  productId  String
+  product    Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  type       ReferenceType
+  value      String // as displayed
+  normalized String // uppercase, no spaces/dashes/dots — used for matching & search
+  brandLabel String? // e.g. "BMW" for OEM numbers
+
+  @@unique([productId, type, normalized])
+  @@index([normalized])
+}
+
+enum CompatibilitySource {
+  OEM_DATA // from manufacturer / catalogue data provider
+  SUPPLIER_DATA // declared by a supplier feed — not shown to customers until verified
+  MANUAL_VERIFIED // verified by a PieceAuto24 admin
+}
+
+model ProductCompatibility {
+  id        String              @id @default(cuid())
+  productId String
+  product   Product             @relation(fields: [productId], references: [id], onDelete: Cascade)
+  engineId  String
+  engine    Engine              @relation(fields: [engineId], references: [id], onDelete: Cascade)
+  source    CompatibilitySource
+  verified  Boolean             @default(false)
+  notes     String?
+  createdAt DateTime            @default(now())
+
+  @@unique([productId, engineId])
+  @@index([engineId, verified])
+}
+
+// ───────────────────────────── Suppliers (INTERNAL) ─────────────────────────────
+
+enum SupplierStatus {
+  ACTIVE
+  PAUSED
+  DISABLED
+}
+
+enum ConnectorType {
+  DEMO // generated demo data — never real
+  REST_API // official supplier JSON API
+  XML_FEED
+  CSV_FEED
+  DATABASE_IMPORT // supplier-provided file/database export uploaded by an admin
+  MANUAL // other authorized integration: offers maintained by hand
+}
+
+enum ConnectionStatus {
+  UNTESTED
+  OK
+  ERROR
+}
+
+model Supplier {
+  id                  String           @id @default(cuid())
+  name                String
+  code                String           @unique
+  websiteUrl          String?
+  contactName         String?
+  contactEmail        String?
+  contactPhone        String?
+  notes               String?
+  status              SupplierStatus   @default(ACTIVE)
+  isDemo              Boolean          @default(false)
+  reliabilityScore    Int              @default(80) // 0-100, admin-maintained
+  defaultDeliveryDays Int              @default(3)
+  syncFrequencyMinutes Int             @default(360)
+  lastSyncAt          DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  connector           SupplierConnector?
+  offers              SupplierOffer[]
+  syncLogs            SyncLog[]
+  syncJobs            SyncJob[]
+  orderItems          OrderItem[]
+}
+
+model SupplierConnector {
+  id               String           @id @default(cuid())
+  supplierId       String           @unique
+  supplier         Supplier         @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  type             ConnectorType
+  endpointUrl      String? // API base URL or feed URL
+  // AES-256-GCM encrypted JSON ({ apiKey, username, password, token … }). Never sent to the browser.
+  credentialsEnc   String?
+  config           Json? // field mapping, delimiter, xml item path, auth scheme …
+  connectionStatus ConnectionStatus @default(UNTESTED)
+  lastTestedAt     DateTime?
+  lastTestMessage  String?
+  updatedAt        DateTime         @updatedAt
+}
+
+model SupplierOffer {
+  id                  String    @id @default(cuid())
+  supplierId          String
+  supplier            Supplier  @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  productId           String?
+  product             Product?  @relation(fields: [productId], references: [id], onDelete: SetNull)
+  supplierSku         String
+  supplierProductName String
+  brandName           String?
+  manufacturerRef     String?
+  oemRefs             String[]
+  ean                 String?
+  purchasePrice       Decimal   @db.Decimal(12, 3)
+  currency            String    @default("TND")
+  stockQty            Int       @default(0)
+  deliveryDays        Int?
+  isAvailable         Boolean   @default(true) // false when missing from the latest full sync
+  stockUpdatedAt      DateTime  @default(now()) // when the supplier last reported stock/price
+  lastSeenAt          DateTime  @default(now())
+  matchMethod         String? // EAN | BRAND_MPN | OEM | MANUAL | NEW
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  stockRecords        StockRecord[]
+  orderItems          OrderItem[]
+
+  @@unique([supplierId, supplierSku])
+  @@index([productId])
+}
+
+model StockRecord {
+  id            String        @id @default(cuid())
+  offerId       String
+  offer         SupplierOffer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  stockQty      Int
+  purchasePrice Decimal       @db.Decimal(12, 3)
+  recordedAt    DateTime      @default(now())
+
+  @@index([offerId, recordedAt])
+}
+
+// ───────────────────────────── Pricing (INTERNAL) ─────────────────────────────
+
+enum PricingScope {
+  GLOBAL
+  CATEGORY
+  BRAND
+  PRODUCT
+}
+
+model PricingRule {
+  id               String       @id @default(cuid())
+  name             String
+  scope            PricingScope
+  categoryId       String?
+  category         Category?    @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  partBrandId      String?
+  partBrand        PartBrand?   @relation(fields: [partBrandId], references: [id], onDelete: Cascade)
+  productId        String?
+  product          Product?     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  markupPercent    Decimal      @default(0) @db.Decimal(6, 2)
+  fixedMarkup      Decimal      @default(0) @db.Decimal(12, 3)
+  minMarginPercent Decimal?     @db.Decimal(6, 2) // margin on selling price
+  minProfitAmount  Decimal?     @db.Decimal(12, 3)
+  roundTo          Decimal?     @db.Decimal(12, 3) // e.g. 0.5 → round up to next 0.500 DT
+  isActive         Boolean      @default(true)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+}
+
+// ───────────────────────────── Cart ─────────────────────────────
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String?
+  user      User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  items     CartItem[]
+}
+
+model CartItem {
+  id        String  @id @default(cuid())
+  cartId    String
+  cart      Cart    @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  quantity  Int
+
+  @@unique([cartId, productId])
+}
+
+// ───────────────────────────── Orders ─────────────────────────────
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  ORDERED_FROM_SUPPLIER
+  READY_FOR_DELIVERY
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum VerificationStatus {
+  UNVERIFIED
+  CONFIRMED
+  UNAVAILABLE
+}
+
+model Order {
+  id              String        @id @default(cuid())
+  number          String        @unique
+  userId          String?
+  user            User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  status          OrderStatus   @default(PENDING)
+  locale          String        @default("fr")
+  // Customer snapshot
+  customerName    String
+  customerEmail   String
+  customerPhone   String
+  shipFullName    String
+  shipPhone       String
+  shipLine1       String
+  shipLine2       String?
+  shipCity        String
+  shipGovernorate String
+  shipPostalCode  String?
+  deliveryMethodId String?
+  deliveryMethod  DeliveryMethod? @relation(fields: [deliveryMethodId], references: [id])
+  paymentMethodId String?
+  paymentMethod   PaymentMethod?  @relation(fields: [paymentMethodId], references: [id])
+  subtotal        Decimal       @db.Decimal(12, 3)
+  deliveryFee     Decimal       @db.Decimal(12, 3)
+  total           Decimal       @db.Decimal(12, 3)
+  customerNote    String?
+  internalNote    String?
+  cancelReason    String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  items           OrderItem[]
+  payments        Payment[]
+  history         OrderStatusHistory[]
+
+  @@index([status, createdAt])
+}
+
+model OrderItem {
+  id                 String             @id @default(cuid())
+  orderId            String
+  order              Order              @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId          String?
+  product            Product?           @relation(fields: [productId], references: [id], onDelete: SetNull)
+  productName        String
+  productRef         String?
+  quantity           Int
+  unitPrice          Decimal            @db.Decimal(12, 3) // customer price at checkout
+  // INTERNAL sourcing
+  supplierId         String?
+  supplier           Supplier?          @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  offerId            String?
+  offer              SupplierOffer?     @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  unitCost           Decimal?           @db.Decimal(12, 3) // purchase price of the selected offer
+  supplierSelection  String? // AUTO | MANUAL
+  verificationStatus VerificationStatus @default(UNVERIFIED)
+  verifiedAt         DateTime?
+  verificationNote   String?
+}
+
+model OrderStatusHistory {
+  id        String      @id @default(cuid())
+  orderId   String
+  order     Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  status    OrderStatus
+  note      String?
+  byUserId  String?
+  createdAt DateTime    @default(now())
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+model Payment {
+  id           String        @id @default(cuid())
+  orderId      String
+  order        Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  methodCode   String
+  status       PaymentStatus @default(PENDING)
+  amount       Decimal       @db.Decimal(12, 3)
+  refundedAmount Decimal     @default(0) @db.Decimal(12, 3)
+  reference    String?
+  note         String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+}
+
+model DeliveryMethod {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  nameFr      String
+  nameAr      String
+  nameEn      String
+  price       Decimal  @db.Decimal(12, 3)
+  freeAbove   Decimal? @db.Decimal(12, 3)
+  extraDaysMin Int     @default(0)
+  extraDaysMax Int     @default(1)
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  orders      Order[]
+}
+
+model PaymentMethod {
+  id             String  @id @default(cuid())
+  code           String  @unique // COD | BANK_TRANSFER | PAY_IN_STORE | …
+  nameFr         String
+  nameAr         String
+  nameEn         String
+  instructionsFr String?
+  instructionsAr String?
+  instructionsEn String?
+  isActive       Boolean @default(false)
+  sortOrder      Int     @default(0)
+  orders         Order[]
+}
+
+// ───────────────────────────── Synchronisation (INTERNAL) ─────────────────────────────
+
+enum SyncTrigger {
+  MANUAL
+  SCHEDULED
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
+model SyncJob {
+  id         String      @id @default(cuid())
+  supplierId String
+  supplier   Supplier    @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  trigger    SyncTrigger
+  status     JobStatus   @default(QUEUED)
+  runAfter   DateTime    @default(now())
+  attempts   Int         @default(0)
+  lockedAt   DateTime?
+  createdAt  DateTime    @default(now())
+  log        SyncLog?
+
+  @@index([status, runAfter])
+}
+
+model SyncLog {
+  id           String      @id @default(cuid())
+  supplierId   String
+  supplier     Supplier    @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+  jobId        String?     @unique
+  job          SyncJob?    @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  trigger      SyncTrigger
+  status       JobStatus
+  startedAt    DateTime    @default(now())
+  finishedAt   DateTime?
+  received     Int         @default(0)
+  imported     Int         @default(0) // new offers
+  updated      Int         @default(0)
+  unavailable  Int         @default(0)
+  newProducts  Int         @default(0) // unmatched → PENDING_REVIEW products
+  errorCount   Int         @default(0)
+  errors       Json? // [{ sku, message }] (truncated)
+  message      String?
+
+  @@index([supplierId, startedAt])
+}
+
+// Key/value settings (supplier selection weights, stock freshness, contact info …)
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

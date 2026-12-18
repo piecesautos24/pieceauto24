@@ -1,0 +1,31 @@
+import type { Metadata } from "next";
+import { getI18n } from "@/lib/i18n/server";
+import { fmt } from "@/lib/i18n/config";
+import { getSelectedVehicle, searchProducts } from "@/lib/catalog/queries";
+import { parseSearchParams, type RawParams } from "@/lib/catalog/params";
+import { Container } from "@/components/ui/misc";
+import { ResultsView } from "@/components/catalog/results-view";
+
+type Props = { searchParams: Promise<RawParams> };
+
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  const { d } = await getI18n();
+  const q = (await searchParams).q;
+  return { title: q ? fmt(d.catalog.resultsFor, { q: String(q) }) : d.common.search, robots: { index: false } };
+}
+
+export default async function SearchPage({ searchParams }: Props) {
+  const raw = await searchParams;
+  const { d, locale } = await getI18n();
+  const vehicle = await getSelectedVehicle();
+  const params = { ...parseSearchParams(raw), engineId: vehicle?.engineId ?? null };
+  const result = await searchProducts(params, locale);
+  return (
+    <Container className="py-8">
+      <h1 className="mb-6 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
+        {params.q ? fmt(d.catalog.resultsFor, { q: params.q }) : d.common.search}
+      </h1>
+      <ResultsView d={d} result={result} params={params} raw={raw} basePath="/search" vehicle={vehicle} hidden={params.category ? { cat: params.category } : {}} />
+    </Container>
+  );
+}
