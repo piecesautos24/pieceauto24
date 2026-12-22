@@ -82,4 +82,5 @@ credentials and field mapping, then validated with *Tester la connexion* and a f
 4. Configure delivery & payment methods, store contact details.
 5. Run `npm run worker` as a separate long-running process (systemd, PM2, container…).
 6. Serve over HTTPS behind a reverse proxy (session cookies are `Secure` in production).
-7. Replace the in-memory login rate limiter with a shared store (Redis) if you run several instances.
+7. Set `ALLOW_INDEXING=true` so search engines can list the store (it is off by default for test sites).
+8. Replace the in-memory login rate limiter with a shared store (Redis) if you run several instances.

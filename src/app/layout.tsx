@@ -15,6 +15,8 @@ export async function generateMetadata(): Promise<Metadata> {
     description: d.meta.description,
     icons: { icon: "/favicon.svg" },
     metadataBase: new URL(process.env.APP_URL ?? "http://localhost:3000"),
+    // Test site: hidden from search engines unless ALLOW_INDEXING=true (set it at the real launch).
+    robots: process.env.ALLOW_INDEXING === "true" ? undefined : { index: false, follow: false },
   };
 }
 
