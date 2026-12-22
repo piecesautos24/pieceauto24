@@ -6,6 +6,7 @@ import { csvConnector } from "./csv";
 import { xmlConnector } from "./xml";
 import { restConnector } from "./rest";
 import { databaseImportConnector, manualConnector } from "./manual";
+import { STF_DRIVER, stfConnector } from "./stf";
 
 const registry: Record<ConnectorType, SupplierConnector> = {
   DEMO: demoConnector,
@@ -16,7 +17,9 @@ const registry: Record<ConnectorType, SupplierConnector> = {
   MANUAL: manualConnector,
 };
 
-export function getConnector(type: ConnectorType): SupplierConnector {
+/** A REST_API connector whose config says { "driver": "stf_b2b" } uses the STF B2B connector. */
+export function getConnector(type: ConnectorType, config?: unknown): SupplierConnector {
+  if (type === "REST_API" && config && typeof config === "object" && (config as { driver?: unknown }).driver === STF_DRIVER) return stfConnector;
   return registry[type];
 }
 

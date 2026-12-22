@@ -23,6 +23,8 @@ export type ConnectorContext = {
   credentials: Record<string, string>; // decrypted server-side only
   config: Record<string, unknown>;
   file?: { name: string; content: string }; // uploaded supplier export
+  /** References already held from this supplier, oldest update first (only for reference-lookup connectors). */
+  knownSkus?: string[];
 };
 
 export type FetchResult = {
@@ -40,10 +42,13 @@ export interface SupplierConnector {
     remoteFetch: boolean; // can pull data itself (API / feed URL)
     fileImport: boolean; // accepts an uploaded export
     liveAvailability: boolean; // can verify stock for specific SKUs before order confirmation
+    referenceLookup?: boolean; // can search one reference on demand (searchReference)
   };
   testConnection(ctx: ConnectorContext): Promise<{ ok: boolean; message: string }>;
   fetchOffers(ctx: ConnectorContext): Promise<FetchResult>;
   checkAvailability?(ctx: ConnectorContext, skus: string[]): Promise<AvailabilityCheck>;
+  /** On-demand search of one reference (no catalogue crawl). */
+  searchReference?(ctx: ConnectorContext, reference: string): Promise<FetchResult>;
 }
 
 export class ConnectorError extends Error {}

@@ -5,6 +5,7 @@ import { useI18n } from "@/lib/i18n/client";
 import { Field, Input, Select, Textarea, Checkbox } from "@/components/ui/form";
 import { Alert, Card, CardHeader } from "@/components/ui/misc";
 import { SubmitButton } from "./ui";
+import { STF_TEMPLATE } from "@/lib/suppliers/connectors/stf-template";
 
 type Supplier = {
   id: string; name: string; code: string; websiteUrl: string | null; contactName: string | null; contactEmail: string | null; contactPhone: string | null;
@@ -61,6 +62,12 @@ export function SupplierForm({ supplier }: { supplier?: Supplier }) {
             </Select>
           </Field>
           <Field label={s.endpoint}><Input name="endpointUrl" type="url" defaultValue={supplier?.connector?.endpointUrl ?? ""} dir="ltr" placeholder="https://api.fournisseur.tn/" disabled={type === "DEMO" || type === "DATABASE_IMPORT" || type === "MANUAL"} /></Field>
+          {type === "REST_API" && (
+            <div className="sm:col-span-2 text-xs text-muted">
+              <button type="button" className="font-semibold text-brand hover:underline" onClick={() => { if (!config.includes('"stf_b2b"')) setConfig(JSON.stringify(STF_TEMPLATE, null, 2)); }}>{s.stfTemplate}</button>
+              <p>{s.stfTemplateHint}</p>
+            </div>
+          )}
           <Field label={s.config} hint={s.configHint} className="sm:col-span-2">
             <Textarea name="config" value={config} onChange={(e) => setConfig(e.target.value)} className="min-h-56 font-mono text-xs" dir="ltr" spellCheck={false} />
           </Field>

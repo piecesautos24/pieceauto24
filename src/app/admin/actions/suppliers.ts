@@ -7,7 +7,7 @@ import type { ConnectorType } from "@prisma/client";
 import { db } from "@/lib/db";
 import { assertAdmin } from "@/lib/auth";
 import { encryptJson } from "@/lib/crypto";
-import { enqueueSync, processJob, runSupplierSync, testSupplierConnection } from "@/lib/suppliers/sync";
+import { enqueueSync, lookupSupplierReference, processJob, runSupplierSync, testSupplierConnection } from "@/lib/suppliers/sync";
 
 export type SupplierFormState = { error?: string; ok?: boolean } | undefined;
 
@@ -117,6 +117,19 @@ export async function deleteSupplier(id: string) {
   await repriceAll();
   revalidatePath("/admin/suppliers");
   redirect("/admin/suppliers");
+}
+
+/** Search one reference at the supplier (connectors with referenceLookup, e.g. STF B2B) and store the result. */
+export async function lookupReference(id: string, reference: string) {
+  await assertAdmin();
+  const ref = String(reference ?? "").trim().slice(0, 60);
+  if (ref.replace(/[^A-Za-z0-9]/g, "").length < 3) return { ok: false, message: "Référence trop courte" };
+  const r = await lookupSupplierReference(id, ref);
+  revalidatePath(`/admin/suppliers/${id}`);
+  revalidatePath("/admin/sync");
+  const ok = r.status !== "FAILED";
+  const detail = ok ? ` · nouvelles ${r.imported} · mises à jour ${r.updated} · produits à valider ${r.newProducts}` : "";
+  return { ok, message: `${r.message ?? r.errors[0]?.message ?? ""}${detail}`.trim() };
 }
 
 export async function testConnection(id: string) {
