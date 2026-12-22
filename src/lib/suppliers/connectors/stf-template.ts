@@ -3,7 +3,7 @@ export const STF_DRIVER = "stf_b2b";
 
 export type StfConfig = {
   driver?: string;
-  /** Path of the request the STF sign-in box sends (e.g. "/api/login.php"). Required: not guessed. */
+  /** Path of the request the STF sign-in box sends. Seen on 2026-12-22: POST /api/login.php, JSON { login, password }. */
   loginPath?: string;
   /** Page opened first to receive the initial session cookie. Default "/". Set null to skip. */
   loginPagePath?: string | null;
@@ -24,9 +24,9 @@ export type StfConfig = {
 
 export const STF_TEMPLATE: StfConfig = {
   driver: STF_DRIVER,
-  loginPath: "",
+  loginPath: "/api/login.php",
   loginPagePath: "/",
-  loginFormat: "form",
+  loginFormat: "json",
   loginUserField: "login",
   loginPasswordField: "password",
   searchPath: "/api/articles.php",
