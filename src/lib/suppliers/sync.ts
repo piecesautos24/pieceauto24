@@ -25,7 +25,13 @@ export async function buildContext(supplierId: string, file?: ConnectorContext["
     config: (supplier.connector.config as Record<string, unknown>) ?? {},
     file,
   };
-  return { supplier, connector: getConnector(supplier.connector.type), ctx };
+  const connector = getConnector(supplier.connector.type, supplier.connector.config);
+  if (connector.capabilities.referenceLookup) {
+    // Reference-lookup connectors refresh only what we already hold, oldest first.
+    const known = await db.supplierOffer.findMany({ where: { supplierId }, orderBy: { stockUpdatedAt: "asc" }, take: 50, select: { supplierSku: true } });
+    ctx.knownSkus = known.map((k) => k.supplierSku);
+  }
+  return { supplier, connector, ctx };
 }
 
 export async function testSupplierConnection(supplierId: string) {
@@ -107,6 +113,68 @@ async function createPendingProduct(o: NormalizedOffer): Promise<string> {
   return p.id;
 }
 
+// ───────────────────────────── Store offers ─────────────────────────────
+
+type OfferCounters = Pick<SyncSummary, "imported" | "updated" | "newProducts" | "errors">;
+
+/** Upsert normalised offers for a supplier (match → product, stock history). Returns the offer ids seen. */
+async function applyOffers(supplierId: string, offers: NormalizedOffer[], summary: OfferCounters, touchedProducts: Set<string>, now: Date) {
+  const seenIds: string[] = [];
+  for (const o of offers) {
+    try {
+      if (o.currency && o.currency !== "TND") throw new Error(`currency ${o.currency} not supported (TND only)`);
+      const existing = await db.supplierOffer.findUnique({ where: { supplierId_supplierSku: { supplierId, supplierSku: o.supplierSku } } });
+      let productId = existing?.productId ?? null;
+      let matchMethod = existing?.matchMethod ?? null;
+      if (!productId) {
+        const m = await matchProduct(o);
+        if (m) {
+          productId = m.productId;
+          matchMethod = m.method;
+        } else {
+          productId = await createPendingProduct(o);
+          matchMethod = "NEW";
+          summary.newProducts++;
+        }
+      }
+      const data = {
+        productId,
+        supplierProductName: o.name.slice(0, 300),
+        brandName: o.brand ?? null,
+        manufacturerRef: o.manufacturerRef ?? null,
+        oemRefs: o.oemRefs,
+        ean: o.ean ?? null,
+        purchasePrice: new Prisma.Decimal(o.purchasePrice.toFixed(3)),
+        currency: "TND",
+        stockQty: o.stockQty,
+        deliveryDays: o.deliveryDays ?? null,
+        isAvailable: true,
+        stockUpdatedAt: now,
+        lastSeenAt: now,
+        matchMethod,
+      };
+      let offerId: string;
+      if (existing) {
+        await db.supplierOffer.update({ where: { id: existing.id }, data });
+        offerId = existing.id;
+        summary.updated++;
+      } else {
+        offerId = (await db.supplierOffer.create({ data: { ...data, supplierId, supplierSku: o.supplierSku } })).id;
+        summary.imported++;
+      }
+      if (!existing || existing.stockQty !== o.stockQty || num(existing.purchasePrice) !== o.purchasePrice) {
+        await db.stockRecord.create({ data: { offerId, stockQty: o.stockQty, purchasePrice: data.purchasePrice } });
+      }
+      seenIds.push(offerId);
+      if (productId) touchedProducts.add(productId);
+      if (existing?.productId && existing.productId !== productId) touchedProducts.add(existing.productId);
+    } catch (e) {
+      summary.errors.push({ sku: o.supplierSku, message: (e as Error).message });
+    }
+  }
+  return seenIds;
+}
+
 // ───────────────────────────── Run a sync ─────────────────────────────
 
 const MAX_ERRORS_STORED = 100;
@@ -136,61 +204,8 @@ export async function runSupplierSync(
     const result = await connector.fetchOffers(ctx);
     summary.received = result.offers.length;
     summary.errors.push(...result.errors);
-    const seenIds: string[] = [];
     const now = new Date();
-
-    for (const o of result.offers) {
-      try {
-        if (o.currency && o.currency !== "TND") throw new Error(`currency ${o.currency} not supported (TND only)`);
-        const existing = await db.supplierOffer.findUnique({ where: { supplierId_supplierSku: { supplierId, supplierSku: o.supplierSku } } });
-        let productId = existing?.productId ?? null;
-        let matchMethod = existing?.matchMethod ?? null;
-        if (!productId) {
-          const m = await matchProduct(o);
-          if (m) {
-            productId = m.productId;
-            matchMethod = m.method;
-          } else {
-            productId = await createPendingProduct(o);
-            matchMethod = "NEW";
-            summary.newProducts++;
-          }
-        }
-        const data = {
-          productId,
-          supplierProductName: o.name.slice(0, 300),
-          brandName: o.brand ?? null,
-          manufacturerRef: o.manufacturerRef ?? null,
-          oemRefs: o.oemRefs,
-          ean: o.ean ?? null,
-          purchasePrice: new Prisma.Decimal(o.purchasePrice.toFixed(3)),
-          currency: "TND",
-          stockQty: o.stockQty,
-          deliveryDays: o.deliveryDays ?? null,
-          isAvailable: true,
-          stockUpdatedAt: now,
-          lastSeenAt: now,
-          matchMethod,
-        };
-        let offerId: string;
-        if (existing) {
-          await db.supplierOffer.update({ where: { id: existing.id }, data });
-          offerId = existing.id;
-          summary.updated++;
-        } else {
-          offerId = (await db.supplierOffer.create({ data: { ...data, supplierId, supplierSku: o.supplierSku } })).id;
-          summary.imported++;
-        }
-        if (!existing || existing.stockQty !== o.stockQty || num(existing.purchasePrice) !== o.purchasePrice) {
-          await db.stockRecord.create({ data: { offerId, stockQty: o.stockQty, purchasePrice: data.purchasePrice } });
-        }
-        seenIds.push(offerId);
-        if (productId) touchedProducts.add(productId);
-        if (existing?.productId && existing.productId !== productId) touchedProducts.add(existing.productId);
-      } catch (e) {
-        summary.errors.push({ sku: o.supplierSku, message: (e as Error).message });
-      }
-    }
+    const seenIds = await applyOffers(supplierId, result.offers, summary, touchedProducts, now);
 
     if (result.fullSnapshot) {
       // Offers absent from a complete catalogue are no longer available at this supplier.
@@ -229,6 +244,53 @@ export async function runSupplierSync(
       imported: summary.imported,
       updated: summary.updated,
       unavailable: summary.unavailable,
+      newProducts: summary.newProducts,
+      errorCount: summary.errors.length,
+      errors: summary.errors.slice(0, MAX_ERRORS_STORED),
+      message: summary.message,
+    },
+  });
+  return summary;
+}
+
+// ───────────────────────────── One reference on demand ─────────────────────────────
+
+/**
+ * Search one reference at a supplier whose connector supports it (e.g. STF B2B) and store the offers found.
+ * Logged like a manual sync; nothing is marked unavailable (partial result).
+ */
+export async function lookupSupplierReference(supplierId: string, reference: string): Promise<SyncSummary> {
+  const startedAt = new Date();
+  const log = await db.syncLog.create({ data: { supplierId, trigger: "MANUAL", status: "RUNNING", startedAt, message: `lookup ${reference.slice(0, 60)}` } });
+  const summary: SyncSummary = { status: "SUCCEEDED", received: 0, imported: 0, updated: 0, unavailable: 0, newProducts: 0, errors: [] };
+  const touchedProducts = new Set<string>();
+  try {
+    const { connector, ctx, supplier } = await buildContext(supplierId);
+    if (supplier.status === "DISABLED") throw new Error("Supplier is disabled");
+    if (!connector.searchReference) throw new Error("This connector cannot search a single reference");
+    const result = await connector.searchReference(ctx, reference);
+    summary.received = result.offers.length;
+    summary.errors.push(...result.errors);
+    await applyOffers(supplierId, result.offers, summary, touchedProducts, new Date());
+    await repriceProducts([...touchedProducts]);
+    if (summary.errors.length) summary.status = summary.received > summary.errors.length ? "PARTIAL" : "FAILED";
+    summary.message = summary.received === 0 && summary.errors.length === 0 ? `No offer for ${reference}` : `${summary.received} offer(s) for ${reference}`;
+    await db.supplierConnector.update({ where: { supplierId }, data: { connectionStatus: "OK", lastTestedAt: new Date() } });
+  } catch (e) {
+    summary.status = "FAILED";
+    summary.message = (e as Error).message.slice(0, 500);
+    await db.supplierConnector
+      .update({ where: { supplierId }, data: { connectionStatus: "ERROR", lastTestMessage: summary.message, lastTestedAt: new Date() } })
+      .catch(() => undefined);
+  }
+  await db.syncLog.update({
+    where: { id: log.id },
+    data: {
+      status: summary.status,
+      finishedAt: new Date(),
+      received: summary.received,
+      imported: summary.imported,
+      updated: summary.updated,
       newProducts: summary.newProducts,
       errorCount: summary.errors.length,
       errors: summary.errors.slice(0, MAX_ERRORS_STORED),

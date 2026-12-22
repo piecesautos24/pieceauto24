@@ -30,7 +30,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
     db.supplierOffer.count({ where: { supplierId: id } }),
     db.syncLog.findMany({ where: { supplierId: id }, orderBy: { startedAt: "desc" }, take: 5 }),
   ]);
-  const caps = supplier.connector ? getConnector(supplier.connector.type).capabilities : null;
+  const caps = supplier.connector ? getConnector(supplier.connector.type, supplier.connector.config).capabilities : null;
   const conn = supplier.connector;
 
   return (
@@ -45,7 +45,7 @@ export default async function SupplierPage({ params }: { params: Promise<{ id: s
         <div className="space-y-6">
           <Card>
             <CardHeader title={s.connection} />
-            <div className="p-5"><SupplierTools id={id} canRemote={!!caps?.remoteFetch} canImport={!!caps?.fileImport} /></div>
+            <div className="p-5"><SupplierTools id={id} canRemote={!!caps?.remoteFetch} canImport={!!caps?.fileImport} canLookup={!!caps?.referenceLookup} /></div>
           </Card>
           <Card>
             <CardHeader title={d.admin.sync.history} action={<Link href="/admin/sync" className="text-sm font-semibold text-brand">{d.common.viewAll}</Link>} />
