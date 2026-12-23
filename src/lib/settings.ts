@@ -12,7 +12,7 @@ export type AppSettings = {
 export const DEFAULT_SETTINGS: AppSettings = {
   selectionWeights: DEFAULT_WEIGHTS,
   staleAfterHours: 24,
-  limitedStockThreshold: 3,
+  limitedStockThreshold: 0, // 0 = "En stock" dès 1 pièce chez le fournisseur, jamais « Stock limité »
   store: { phone: "+216 70 000 024", email: "contact@pieceauto24.tn", address: "Tunis, Tunisie" },
 };
 
