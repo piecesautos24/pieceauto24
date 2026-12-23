@@ -5,6 +5,7 @@ import { getSelectedVehicle, searchProducts } from "@/lib/catalog/queries";
 import { parseSearchParams, type RawParams } from "@/lib/catalog/params";
 import { Container } from "@/components/ui/misc";
 import { ResultsView } from "@/components/catalog/results-view";
+import { refreshLiveStock } from "@/lib/suppliers/live-stock";
 
 type Props = { searchParams: Promise<RawParams> };
 
@@ -19,7 +20,11 @@ export default async function SearchPage({ searchParams }: Props) {
   const { d, locale } = await getI18n();
   const vehicle = await getSelectedVehicle();
   const params = { ...parseSearchParams(raw), engineId: vehicle?.engineId ?? null };
-  const result = await searchProducts(params, locale);
+  let result = await searchProducts(params, locale);
+  // A customer typed a reference: ask the supplier live for the first results, then show fresh stock.
+  if (params.q && result.items.length && (await refreshLiveStock(result.items.slice(0, 3).map((i) => i.id)))) {
+    result = await searchProducts(params, locale);
+  }
   return (
     <Container className="py-8">
       <h1 className="mb-6 font-display text-2xl font-extrabold tracking-tight sm:text-3xl">

@@ -11,6 +11,8 @@ import { Price } from "@/components/product/price";
 import { AvailabilityLabel, DeliveryEstimate } from "@/components/product/availability";
 import { AddToCartButton } from "@/components/product/add-to-cart";
 import { ProductGrid } from "@/components/product/product-card";
+import { db } from "@/lib/db";
+import { refreshLiveStock } from "@/lib/suppliers/live-stock";
 
 type Props = { params: Promise<{ slug: string }> };
 
@@ -25,6 +27,8 @@ export default async function ProductPage({ params }: Props) {
   const { slug } = await params;
   const { d, locale } = await getI18n();
   const vehicle = await getSelectedVehicle();
+  const found = await db.product.findFirst({ where: { slug, status: "ACTIVE" }, select: { id: true } });
+  if (found) await refreshLiveStock([found.id]); // live stock from the supplier (STF) before showing the page
   const p = await getProductPage(slug, locale, vehicle?.engineId ?? null);
   if (!p) notFound();
   const { card } = p;
