@@ -69,10 +69,11 @@ async function missingLookups(productIds: string[], max: number) {
  *  - again for the stock and price of their offers not checked in the last 30 minutes;
  *  - for products without an offer there yet, search their manufacturer reference (fills price and stock).
  * At most 3 supplier requests per view, 20 per visitor per 10 minutes; the page waits at most 6 seconds
+ * (or opts.waitMs)
  * and the check then finishes in the background. Never throws. Returns true when something was updated
  * in time for this page.
  */
-export async function refreshLiveStock(productIds: string[]): Promise<boolean> {
+export async function refreshLiveStock(productIds: string[], opts: { waitMs?: number } = {}): Promise<boolean> {
   if (!productIds.length) return false;
   try {
     const offers = await db.supplierOffer.findMany({
@@ -126,7 +127,7 @@ export async function refreshLiveStock(productIds: string[]): Promise<boolean> {
     } catch {
       /* outside a request: nothing to keep alive */
     }
-    const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), LIVE_TIME_BUDGET_MS));
+    const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), opts.waitMs ?? LIVE_TIME_BUDGET_MS));
     return await Promise.race([work.catch(() => false), timeout]);
   } catch {
     return false;

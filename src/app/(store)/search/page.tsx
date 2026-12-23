@@ -11,6 +11,9 @@ import { normalizeRef } from "@/lib/refs";
 
 type Props = { searchParams: Promise<RawParams> };
 
+// Room for the supplier check (page waits up to 12 s for a reference without a price).
+export const maxDuration = 30;
+
 export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
   const { d } = await getI18n();
   const q = (await searchParams).q;
@@ -36,7 +39,8 @@ export default async function SearchPage({ searchParams }: Props) {
         })
       : [];
     const ids = [...unpriced.map((p) => p.id), ...result.items.map((i) => i.id)].slice(0, 3);
-    if (ids.length && (await refreshLiveStock(ids))) result = await searchProducts(params, locale);
+    // A reference without a price shows nothing until STF answers: wait longer (12 s) for it.
+    if (ids.length && (await refreshLiveStock(ids, { waitMs: unpriced.length ? 12_000 : undefined }))) result = await searchProducts(params, locale);
   }
   return (
     <Container className="py-8">
