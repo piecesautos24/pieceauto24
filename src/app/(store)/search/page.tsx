@@ -6,6 +6,8 @@ import { parseSearchParams, type RawParams } from "@/lib/catalog/params";
 import { Container } from "@/components/ui/misc";
 import { ResultsView } from "@/components/catalog/results-view";
 import { refreshLiveStock } from "@/lib/suppliers/live-stock";
+import { db } from "@/lib/db";
+import { normalizeRef } from "@/lib/refs";
 
 type Props = { searchParams: Promise<RawParams> };
 
@@ -22,8 +24,19 @@ export default async function SearchPage({ searchParams }: Props) {
   const params = { ...parseSearchParams(raw), engineId: vehicle?.engineId ?? null };
   let result = await searchProducts(params, locale);
   // A customer typed a reference: ask the supplier live for the first results, then show fresh stock.
-  if (params.q && result.items.length && (await refreshLiveStock(result.items.slice(0, 3).map((i) => i.id)))) {
-    result = await searchProducts(params, locale);
+  // Active products with exactly this reference but no price yet (made by hand) are hidden from the
+  // shop until priced: ask the supplier for them too, so they appear with their price.
+  if (params.q) {
+    const norm = normalizeRef(params.q);
+    const unpriced = norm.length >= 3
+      ? await db.product.findMany({
+          where: { status: "ACTIVE", isDemo: false, sellingPrice: null, priceOverride: null, references: { some: { type: "MANUFACTURER", normalized: norm } } },
+          select: { id: true },
+          take: 3,
+        })
+      : [];
+    const ids = [...unpriced.map((p) => p.id), ...result.items.map((i) => i.id)].slice(0, 3);
+    if (ids.length && (await refreshLiveStock(ids))) result = await searchProducts(params, locale);
   }
   return (
     <Container className="py-8">
