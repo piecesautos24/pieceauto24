@@ -1,5 +1,6 @@
 import "server-only";
 import { headers } from "next/headers";
+import { after } from "next/server";
 import { db } from "../db";
 import { repriceProducts } from "../pricing/service";
 import { getConnector } from "./connectors";
@@ -22,8 +23,9 @@ async function visitorKey() {
  * When a customer looks at products (search results or a product page), ask the supplier again for
  * the stock and price of their offers, for suppliers that can search one reference live (STF).
  * Only offers not checked in the last 30 minutes, at most 3 per view, at most 20 per visitor per
- * 10 minutes, and the page waits at most 6 seconds. Never throws: on any problem the page shows
- * what the site already had. Returns true when something was updated.
+ * 10 minutes, and the page waits at most 6 seconds (the check then finishes in the background and the
+ * next visitor sees it). Never throws: on any problem the page shows what the site already had.
+ * Returns true when something was updated in time for this page.
  */
 export async function refreshLiveStock(productIds: string[]): Promise<boolean> {
   if (!productIds.length) return false;
@@ -58,6 +60,12 @@ export async function refreshLiveStock(productIds: string[]): Promise<boolean> {
         ids.forEach((id) => inFlight.delete(id));
       }
     })();
+    // If the page stops waiting, keep the server alive until the check is finished and stored.
+    try {
+      after(() => work.catch(() => false));
+    } catch {
+      /* outside a request: nothing to keep alive */
+    }
     const timeout = new Promise<false>((resolve) => setTimeout(() => resolve(false), LIVE_TIME_BUDGET_MS));
     return await Promise.race([work.catch(() => false), timeout]);
   } catch {
