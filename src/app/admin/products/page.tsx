@@ -7,6 +7,7 @@ import { db } from "@/lib/db";
 import { normalizeRef } from "@/lib/refs";
 import { formatPrice } from "@/lib/money";
 import { priceOf } from "@/lib/catalog/queries";
+import { refreshLiveStock } from "@/lib/suppliers/live-stock";
 import { createProduct, setProductStatus } from "@/app/admin/actions/products";
 import { Badge, Card } from "@/components/ui/misc";
 import { Input, Select } from "@/components/ui/form";
@@ -29,7 +30,7 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     ...(status ? { status } : {}),
     ...(q ? { OR: [{ nameFr: { contains: q, mode: "insensitive" } }, { references: { some: { normalized: { contains: normalizeRef(q) || "§" } } } }, { partBrand: { name: { contains: q, mode: "insensitive" } } }] } : {}),
   };
-  const [total, products, counts] = await Promise.all([
+  const load = () => Promise.all([
     db.product.count({ where }),
     db.product.findMany({
       where, orderBy: { updatedAt: "desc" }, skip: (page - 1) * PER_PAGE, take: PER_PAGE,
@@ -37,6 +38,9 @@ export default async function ProductsPage({ searchParams }: { searchParams: Pro
     }),
     db.product.groupBy({ by: ["status"], _count: true }),
   ]);
+  let [total, products, counts] = await load();
+  // Searching a reference: products without an STF offer yet (e.g. made by hand) get their price and stock from STF.
+  if (q && products.length && (await refreshLiveStock(products.slice(0, 3).map((x) => x.id)))) [total, products, counts] = await load();
   const c = Object.fromEntries(counts.map((x) => [x.status, x._count]));
   const qs = (o: Record<string, string | undefined>) => "?" + new URLSearchParams(Object.entries({ q, status, ...o }).filter(([, v]) => v) as [string, string][]).toString();
 
