@@ -40,7 +40,12 @@ export default async function SearchPage({ searchParams }: Props) {
       : [];
     const ids = [...unpriced.map((p) => p.id), ...result.items.map((i) => i.id)].slice(0, 3);
     // A reference without a price shows nothing until STF answers: wait longer (12 s) for it.
-    if (ids.length && (await refreshLiveStock(ids, { waitMs: unpriced.length ? 12_000 : undefined }))) result = await searchProducts(params, locale);
+    const deadline = Date.now() + 12_000;
+    let refreshed = ids.length ? await refreshLiveStock(ids, { waitMs: unpriced.length ? 12_000 : undefined }) : false;
+    // Another request (e.g. a second request of the same search) may already be asking STF for this reference:
+    // wait for its price instead of answering "nothing found".
+    if (!refreshed && unpriced.length) refreshed = await waitForPrice(unpriced.map((p) => p.id), params.q, deadline);
+    if (refreshed) result = await searchProducts(params, locale);
   }
   return (
     <Container className="py-8">
@@ -50,4 +55,19 @@ export default async function SearchPage({ searchParams }: Props) {
       <ResultsView d={d} result={result} params={params} raw={raw} basePath="/search" vehicle={vehicle} hidden={params.category ? { cat: params.category } : {}} />
     </Container>
   );
+}
+
+/** While an STF search for this reference is still running, wait (until the deadline) for one of the products to get a price. */
+async function waitForPrice(productIds: string[], reference: string, deadline: number): Promise<boolean> {
+  const start = Date.now();
+  const startedSince = new Date(start - 60_000);
+  while (Date.now() < deadline) {
+    const priced = await db.product.count({ where: { id: { in: productIds }, OR: [{ sellingPrice: { not: null } }, { priceOverride: { not: null } }] } });
+    if (priced) return true;
+    const running = await db.syncLog.count({ where: { status: "RUNNING", startedAt: { gte: startedSince }, message: { contains: reference.trim(), mode: "insensitive" } } });
+    // Give the other request ~2 s to start its STF search before giving up.
+    if (!running && Date.now() - start > 2_000) return false;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return false;
 }
