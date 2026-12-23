@@ -94,7 +94,7 @@ export default async function AdminSettings() {
             <h3 className="pt-2 font-semibold">{s.freshness}</h3>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={s.staleAfterHours}><Input name="staleAfterHours" type="number" min={1} defaultValue={settings.staleAfterHours} /></Field>
-              <Field label={s.limitedStockThreshold}><Input name="limitedStockThreshold" type="number" min={1} defaultValue={settings.limitedStockThreshold} /></Field>
+              <Field label={s.limitedStockThreshold}><Input name="limitedStockThreshold" type="number" min={0} defaultValue={settings.limitedStockThreshold} /></Field>
             </div>
             <p className="text-xs text-muted">{s.freshnessHint}</p>
             <SubmitButton size="sm" variant="dark">{d.common.save}</SubmitButton>

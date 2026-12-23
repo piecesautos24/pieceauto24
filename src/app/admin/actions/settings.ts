@@ -49,7 +49,7 @@ export async function saveSourcingSettings(form: FormData) {
   const v = z.object({
     price: w, stock: w, delivery: w, reliability: w, freshness: w,
     staleAfterHours: z.coerce.number().int().min(1).max(24 * 30),
-    limitedStockThreshold: z.coerce.number().int().min(1).max(1000),
+    limitedStockThreshold: z.coerce.number().int().min(0).max(1000),
   }).parse(Object.fromEntries(form));
   if (v.price + v.stock + v.delivery + v.reliability + v.freshness <= 0) throw new Error("weights = 0");
   await saveSetting("selectionWeights", { price: v.price, stock: v.stock, delivery: v.delivery, reliability: v.reliability, freshness: v.freshness });

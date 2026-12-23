@@ -596,7 +596,7 @@ const fr = {
       weightFreshness: "Poids fraîcheur",
       freshness: "Fraîcheur du stock",
       staleAfterHours: "Stock considéré périmé après (heures)",
-      limitedStockThreshold: "Seuil de stock limité (unités)",
+      limitedStockThreshold: "Seuil de stock limité (unités, 0 = jamais « limité »)",
       freshnessHint: "Un stock non mis à jour depuis ce délai n'est jamais présenté comme « En stock » au client : il devient « Disponible sur commande ».",
       store: "Boutique",
       contactPhone: "Téléphone",
